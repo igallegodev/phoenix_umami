@@ -84,6 +84,24 @@ defmodule PhoenixUmamiTest do
 
   defp render(rendered), do: Phoenix.LiveViewTest.rendered_to_string(rendered)
 
+  # Sends a page view from remote_ip 203.0.113.9 with `headers`; returns the
+  # x-forwarded-for Umami received.
+  defp forwarded_ip(headers) do
+    conn =
+      Enum.reduce(headers, conn(:post, "/insights/api/send", "{}"), fn {name, value}, conn ->
+        put_req_header(conn, name, value)
+      end)
+
+    assert %{conn | remote_ip: {203, 0, 113, 9}}
+           |> Router.call(Router.init([]))
+           |> Map.get(:status) ==
+             200
+
+    assert_received {:umami, "POST", "/api/send", umami_headers, _}
+    {_, ip} = List.keyfind(umami_headers, "x-forwarded-for", 0)
+    ip
+  end
+
   describe "configuration" do
     test "off unless both url and website_id are set and not empty" do
       refute PhoenixUmami.enabled?()
@@ -198,6 +216,31 @@ defmodule PhoenixUmamiTest do
       assert_received {:umami, "POST", "/api/send", headers, _}
       refute List.keymember?(headers, "x-umami-cache", 0)
       assert {"x-forwarded-for", "127.0.0.1"} in headers
+    end
+
+    test "client_ip_header: the visitor's IP comes from the configured header" do
+      enable(client_ip_header: "CF-Connecting-IP")
+      stub_umami()
+
+      assert forwarded_ip([{"cf-connecting-ip", "198.51.100.7"}]) == "198.51.100.7"
+      assert forwarded_ip([{"cf-connecting-ip", " 2001:db8::1 , 10.0.0.1"}]) == "2001:db8::1"
+    end
+
+    test "client_ip_header: falls back to remote_ip if the header is missing or invalid" do
+      enable(client_ip_header: "x-real-ip")
+      stub_umami()
+
+      assert forwarded_ip([]) == "203.0.113.9"
+      assert forwarded_ip([{"x-real-ip", "not-an-ip"}]) == "203.0.113.9"
+      assert forwarded_ip([{"x-real-ip", "1.2.3"}]) == "203.0.113.9"
+    end
+
+    test "without client_ip_header, proxy headers are ignored" do
+      enable(client_ip_header: "")
+      stub_umami()
+
+      assert forwarded_ip([{"cf-connecting-ip", "198.51.100.7"}, {"x-real-ip", "198.51.100.8"}]) ==
+               "203.0.113.9"
     end
 
     test "a body that is not JSON is a 400 and never reaches Umami" do

@@ -29,12 +29,27 @@ defmodule PhoenixUmami.Proxy do
   ## Client IP
 
   Umami uses the visitor's IP to tell visitors apart and find their
-  country. The proxy sends `conn.remote_ip`, and never reads
-  `X-Forwarded-For` from the request, which anyone can forge. If your app
-  runs behind a load balancer or reverse proxy, fix `conn.remote_ip` in
-  your endpoint first, for example with the
-  [`remote_ip`](https://hex.pm/packages/remote_ip) plug. Otherwise every
-  visitor will appear to come from your proxy's address.
+  country. By default the proxy sends `conn.remote_ip`. It never reads
+  `X-Forwarded-For` from the request by itself, because anyone can forge
+  that header. Behind a load balancer or reverse proxy, `conn.remote_ip` is
+  the proxy's address, so every visitor would appear to come from it. There
+  are two ways to fix that:
+
+    * Set `:client_ip_header` to the header your proxy puts the visitor's
+      IP in, e.g. `"cf-connecting-ip"` for Cloudflare, `"x-real-ip"` for
+      Railway or nginx, `"fly-client-ip"` for Fly.io. The proxy takes the
+      first address in that header; if the header is missing or not a
+      valid IP, it falls back to `conn.remote_ip`. This only changes the IP
+      sent to Umami.
+    * Fix `conn.remote_ip` in your endpoint, before the router, for
+      example with the [`remote_ip`](https://hex.pm/packages/remote_ip)
+      plug. Choose this if the rest of your app (rate limits, logs) also
+      needs the real IP.
+
+  Set `:client_ip_header` only if every request reaches your app through
+  that proxy. If the app can also be reached directly (for example at your
+  hosting platform's own domain, bypassing a CDN), anyone can send the
+  header with any address and skew your statistics.
   """
 
   @behaviour Plug
@@ -89,7 +104,7 @@ defmodule PhoenixUmami.Proxy do
   defp forward(conn, payload) do
     user_agent = conn |> get_req_header("user-agent") |> List.first()
     cache_token = conn |> get_req_header("x-umami-cache") |> List.first()
-    client_ip = conn.remote_ip |> :inet.ntoa() |> to_string()
+    client_ip = conn |> client_ip() |> :inet.ntoa() |> to_string()
 
     case PhoenixUmami.collect(payload, user_agent, client_ip, cache_token) do
       {:ok, status, body} when is_map(body) or is_list(body) ->
@@ -104,6 +119,19 @@ defmodule PhoenixUmami.Proxy do
       {:error, reason} ->
         Logger.warning("PhoenixUmami: could not forward a page view: #{inspect(reason)}")
         conn |> send_resp(502, "") |> halt()
+    end
+  end
+
+  # The configured header's first address, if valid; otherwise remote_ip.
+  defp client_ip(conn) do
+    with header when is_binary(header) <- PhoenixUmami.client_ip_header(),
+         [value | _] <- get_req_header(conn, header),
+         [first | _] <- String.split(value, ","),
+         {:ok, ip} <-
+           first |> String.trim() |> String.to_charlist() |> :inet.parse_strict_address() do
+      ip
+    else
+      _ -> conn.remote_ip
     end
   end
 

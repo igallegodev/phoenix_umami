@@ -53,6 +53,7 @@ config :phoenix_umami,
 | `:path`         | `"/insights"`  | Where `PhoenixUmami.Proxy` is mounted in your router.                    |
 | `:script_name`  | `"script.js"`  | The tracker's file name, if Umami sets `TRACKER_SCRIPT_NAME`.           |
 | `:collect_path` | `"api/send"`   | The page-view endpoint, if Umami sets `COLLECT_API_ENDPOINT`.           |
+| `:client_ip_header` | `nil`      | Header with the visitor's real IP, e.g. `"cf-connecting-ip"`. See [Client IP behind a proxy](#client-ip-behind-a-proxy). |
 | `:req_options`  | `[]`           | Extra `Req` options, merged over `receive_timeout: 5_000, retry: false`. |
 
 Tracking is off unless both `:url` and `:website_id` are set and not empty.
@@ -152,16 +153,49 @@ that might contain them): they are stored in Umami as they are.
 ## Client IP behind a proxy
 
 Umami uses the visitor's IP for the country and for counting unique
-visitors. `PhoenixUmami.Proxy` sends `conn.remote_ip`. It never reads
-`X-Forwarded-For` from the request itself, because anyone can forge that
-header.
+visitors. By default `PhoenixUmami.Proxy` sends `conn.remote_ip`. It never
+reads `X-Forwarded-For` from the request by itself, because anyone can forge
+that header.
 
-If your app runs behind a load balancer or reverse proxy (Fly, Railway,
-Heroku, nginx…), `conn.remote_ip` is the proxy's address. Fix it in your
-endpoint, before the router, for example with
-[`remote_ip`](https://hex.pm/packages/remote_ip) configured for the
-headers your platform sets. Otherwise every visitor will appear to come from
-the same address.
+If your app runs behind a CDN, load balancer or reverse proxy (Cloudflare,
+Fly, Railway, Heroku, nginx…), `conn.remote_ip` is the proxy's address, and
+every visitor appears to come from the same place. There are two ways to fix
+it.
+
+**Tell the package which header holds the real IP.** Set `:client_ip_header`
+to the header the proxy in front of your app sets:
+
+```elixir
+config :phoenix_umami,
+  # ...
+  client_ip_header: System.get_env("UMAMI_CLIENT_IP_HEADER")
+```
+
+| In front of your app        | Header               |
+| --------------------------- | -------------------- |
+| Cloudflare                  | `"cf-connecting-ip"` |
+| Railway, nginx              | `"x-real-ip"`        |
+| Fly.io                      | `"fly-client-ip"`    |
+| Akamai, Cloudflare Enterprise | `"true-client-ip"` |
+
+If several proxies are chained (for example Cloudflare in front of Railway),
+use the outermost one's header: Cloudflare's. The package takes the first
+address in the header. If the header is missing or not a valid IP, it falls
+back to `conn.remote_ip`. This only changes the IP sent to Umami.
+
+**Or fix `conn.remote_ip` in your endpoint**, before the router, for example
+with [`remote_ip`](https://hex.pm/packages/remote_ip) or a small plug of your
+own. Choose this if the rest of your app (rate limits, logs) also needs the
+real IP. Leave `:client_ip_header` unset in that case.
+
+> #### Only trust a header your proxy always sets {: .warning}
+>
+> Set `:client_ip_header` only if every request reaches your app through that
+> proxy. If the app can also be reached directly, for example at your hosting
+> platform's own domain (`*.up.railway.app`, `*.fly.dev`…) while Cloudflare
+> sits in front of your main domain, anyone can send the header with any
+> address and skew your statistics. Disable that direct domain, or restrict
+> the app to the proxy's addresses.
 
 ## License
 

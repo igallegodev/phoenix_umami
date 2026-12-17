@@ -31,6 +31,10 @@ defmodule PhoenixUmami do
     * `:collect_path`: the page-view endpoint on the Umami server, without
       a leading slash. Defaults to `"api/send"`. Change it if Umami sets
       `COLLECT_API_ENDPOINT`.
+    * `:client_ip_header`: a request header that holds the visitor's real
+      IP, set by the proxy in front of your app, e.g. `"cf-connecting-ip"`
+      (Cloudflare) or `"x-real-ip"`. Defaults to `nil`: use
+      `conn.remote_ip`. See "Client IP" in `PhoenixUmami.Proxy`.
     * `:req_options`: extra options for `Req.new/1`, merged over the
       defaults (`receive_timeout: 5_000, retry: false`). In tests, use
       `[plug: {Req.Test, PhoenixUmami}]`.
@@ -67,6 +71,21 @@ defmodule PhoenixUmami do
   @doc ~S(Umami's page-view endpoint, without a leading slash. Defaults to `"api/send"`.)
   @spec collect_path() :: String.t()
   def collect_path, do: config(:collect_path) || "api/send"
+
+  @doc """
+  The request header that holds the visitor's real IP, lowercased, or `nil`
+  to use `conn.remote_ip`.
+  """
+  @spec client_ip_header() :: String.t() | nil
+  def client_ip_header do
+    case config(:client_ip_header) do
+      header when is_binary(header) ->
+        if present?(header), do: header |> String.trim() |> String.downcase()
+
+      _ ->
+        nil
+    end
+  end
 
   @doc """
   The tracker script, fetched from Umami and kept in memory for an hour.
