@@ -125,9 +125,14 @@ defmodule PhoenixUmami do
   @doc """
   Forwards a page view to Umami and returns Umami's answer.
 
-  It sends the visitor's `user_agent` and `client_ip` (in the
-  `x-forwarded-for` header Umami reads), and `cache_token`, the
-  `x-umami-cache` header sent by the tracker, when there is one.
+  It sends the visitor's `user_agent`, `client_ip` and `cache_token` (the
+  `x-umami-cache` header sent by the tracker, when there is one).
+
+  The visitor's IP goes in the payload's `ip` field, which Umami (2.11 and
+  later) uses before any header. That keeps it right even when a reverse
+  proxy in front of Umami sets `X-Real-IP` to your server's address. Any
+  `ip` sent by the browser is overwritten. It is also sent as
+  `x-forwarded-for`, for older Umami versions.
 
   Requests are not retried: a repeated POST would count the page view twice.
   """
@@ -141,11 +146,20 @@ defmodule PhoenixUmami do
         {"x-forwarded-for", client_ip}
       ] ++ if(cache_token, do: [{"x-umami-cache", cache_token}], else: [])
 
+    payload = put_client_ip(payload, client_ip)
+
     case Req.post(client(), url: upstream(collect_path()), json: payload, headers: headers) do
       {:ok, %{status: status, body: body}} -> {:ok, status, body}
       {:error, exception} -> {:error, exception}
     end
   end
+
+  # The tracker sends %{"type" => ..., "payload" => %{...}}; anything else
+  # goes through untouched.
+  defp put_client_ip(%{"payload" => %{} = inner} = payload, client_ip),
+    do: %{payload | "payload" => Map.put(inner, "ip", client_ip)}
+
+  defp put_client_ip(payload, _client_ip), do: payload
 
   @doc """
   The attributes that make Umami's tracker record an event when the

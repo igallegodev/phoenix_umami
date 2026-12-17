@@ -197,6 +197,21 @@ real IP. Leave `:client_ip_header` unset in that case.
 > address and skew your statistics. Disable that direct domain, or restrict
 > the app to the proxy's addresses.
 
+### A reverse proxy in front of Umami
+
+The package sends the visitor's IP to Umami in two places: the `ip` field
+of the page-view payload and the `X-Forwarded-For` header. Umami (2.11 and
+later) uses the payload's `ip` before any header. So it does not matter
+whether `:url` points straight at Umami (`http://10.0.0.5:3000`) or at a
+domain served through nginx, Caddy or Cloudflare, which may set
+`X-Real-IP` to your app server's address. Any `ip` field sent by the
+browser is overwritten.
+
+With older Umami versions only the header is used. If Umami sits behind a
+reverse proxy that sets `X-Real-IP` or a similar header, every visitor
+appears to come from your app server: set `CLIENT_IP_HEADER=x-forwarded-for`
+on the Umami server, or point `:url` straight at Umami.
+
 ## License
 
 MIT. See the `LICENSE` file.

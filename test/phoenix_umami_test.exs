@@ -84,11 +84,14 @@ defmodule PhoenixUmamiTest do
 
   defp render(rendered), do: Phoenix.LiveViewTest.rendered_to_string(rendered)
 
-  # Sends a page view from remote_ip 203.0.113.9 with `headers`; returns the
-  # x-forwarded-for Umami received.
-  defp forwarded_ip(headers) do
+  # Sends a page view from remote_ip 203.0.113.9 with `headers` and the
+  # tracker's `payload`; returns the IP Umami received, after checking that
+  # the payload's "ip" and x-forwarded-for agree.
+  defp forwarded_ip(headers, payload \\ %{"website" => "web-123", "url" => "/"}) do
+    body = Jason.encode!(%{"type" => "event", "payload" => payload})
+
     conn =
-      Enum.reduce(headers, conn(:post, "/insights/api/send", "{}"), fn {name, value}, conn ->
+      Enum.reduce(headers, conn(:post, "/insights/api/send", body), fn {name, value}, conn ->
         put_req_header(conn, name, value)
       end)
 
@@ -97,8 +100,9 @@ defmodule PhoenixUmamiTest do
            |> Map.get(:status) ==
              200
 
-    assert_received {:umami, "POST", "/api/send", umami_headers, _}
+    assert_received {:umami, "POST", "/api/send", umami_headers, umami_body}
     {_, ip} = List.keyfind(umami_headers, "x-forwarded-for", 0)
+    assert %{"payload" => %{"ip" => ^ip}} = Jason.decode!(umami_body)
     ip
   end
 
@@ -196,7 +200,7 @@ defmodule PhoenixUmamiTest do
         assert Jason.decode!(conn.resp_body) == %{"cache" => "token-1"}
 
         assert_received {:umami, "POST", "/api/send", headers, body}
-        assert Jason.decode!(body) == payload
+        assert Jason.decode!(body) == put_in(payload, ["payload", "ip"], "203.0.113.9")
         assert {"user-agent", "Mozilla/5.0 Test"} in headers
         assert {"x-forwarded-for", "203.0.113.9"} in headers
         assert {"x-umami-cache", "token-0"} in headers
@@ -233,6 +237,22 @@ defmodule PhoenixUmamiTest do
       assert forwarded_ip([]) == "203.0.113.9"
       assert forwarded_ip([{"x-real-ip", "not-an-ip"}]) == "203.0.113.9"
       assert forwarded_ip([{"x-real-ip", "1.2.3"}]) == "203.0.113.9"
+    end
+
+    test "an ip sent by the browser is overwritten with the visitor's IP" do
+      enable()
+      stub_umami()
+
+      assert forwarded_ip([], %{"website" => "web-123", "ip" => "192.0.2.66"}) == "203.0.113.9"
+    end
+
+    test "a body without the tracker's payload map is forwarded untouched" do
+      enable()
+      stub_umami()
+
+      assert request(:post, "/insights/api/send", ~s({"type":"event"})).status == 200
+      assert_received {:umami, "POST", "/api/send", _, body}
+      assert Jason.decode!(body) == %{"type" => "event"}
     end
 
     test "without client_ip_header, proxy headers are ignored" do
