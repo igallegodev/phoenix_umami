@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.1 (unreleased)
+## 0.1.1 (2026-12-17)
 
 - New `:client_ip_header` option: the request header that holds the
   visitor's real IP (e.g. `"cf-connecting-ip"` behind Cloudflare). The
